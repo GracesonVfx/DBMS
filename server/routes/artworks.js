@@ -22,7 +22,7 @@ router.post(
         return res.status(400).json({ error: 'No artwork file uploaded' });
       }
 
-      const { title, description, medium, dimensions, yearCreated, startingPrice, category, tags } = req.body;
+      const { title, description, medium, dimensions, yearCreated, category, tags } = req.body;
 
       if (!title) {
         return res.status(400).json({ error: 'Title is required' });
@@ -38,15 +38,15 @@ router.post(
         .toFile(thumbnailPath);
 
       const result = await executeQuery(
-        `INSERT INTO artworks (
-          artist_user_id, title, description, medium, dimensions,
-          year_created, image_filename, image_path, thumbnail_path,
-          starting_price, category, tags
+        `INSERT INTO Artwork (
+          Artist_Id, Title, description, medium, dimensions,
+          Year_Created, image_filename, image_path, thumbnail_path,
+          category, tags
         ) VALUES (
           :artistUserId, :title, :description, :medium, :dimensions,
           :yearCreated, :imageFilename, :imagePath, :thumbnailPath,
-          :startingPrice, :category, :tags
-        ) RETURNING artwork_id INTO :artworkId`,
+          :category, :tags
+        ) RETURNING Artwork_Id INTO :artworkId`,
         {
           artistUserId: req.user.userId,
           title,
@@ -57,7 +57,6 @@ router.post(
           imageFilename: req.file.filename,
           imagePath: `/uploads/artworks/${req.file.filename}`,
           thumbnailPath: `/uploads/artworks/${thumbnailFilename}`,
-          startingPrice: startingPrice ? parseFloat(startingPrice) : null,
           category: category || null,
           tags: tags || null,
           artworkId: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
@@ -67,7 +66,7 @@ router.post(
       const artworkId = result.outBinds.artworkId[0];
 
       const artwork = await executeQuery(
-        'SELECT * FROM artworks WHERE artwork_id = :id',
+        'SELECT * FROM Artwork WHERE Artwork_Id = :id',
         { id: artworkId }
       );
 
@@ -92,16 +91,16 @@ router.get('/artist/:userId', async (req, res) => {
     const { userId } = req.params;
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
-
     const parsedLimit = parseInt(limit);
 
     const result = await executeQuery(
       `SELECT * FROM (
          SELECT a.*, ROWNUM rnum FROM (
-           SELECT a.*, u.full_name as artist_name, u.username as artist_username
-           FROM artworks a
-           JOIN users u ON a.artist_user_id = u.user_id
-           WHERE a.artist_user_id = :userId AND a.is_available = 1
+           SELECT a.*, ar.Fname || ' ' || ar.Lname as artist_name, u.username as artist_username
+           FROM Artwork a
+           JOIN Artist ar ON a.Artist_Id = ar.Artist_Id
+           JOIN users u ON ar.Artist_Id = u.user_id
+           WHERE a.Artist_Id = :userId AND a.is_available = 1
            ORDER BY a.created_at DESC
          ) a WHERE ROWNUM <= :offsetPlusLimit
        ) WHERE rnum > :offset`,
@@ -109,7 +108,7 @@ router.get('/artist/:userId', async (req, res) => {
     );
 
     const countResult = await executeQuery(
-      'SELECT COUNT(*) as total FROM artworks WHERE artist_user_id = :userId AND is_available = 1',
+      'SELECT COUNT(*) as total FROM Artwork WHERE Artist_Id = :userId AND is_available = 1',
       { userId: parseInt(userId) }
     );
 
@@ -130,7 +129,6 @@ router.get('/', async (req, res) => {
   try {
     const { page = 1, limit = 30, category, search, sort = 'newest' } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
-
     const parsedLimit = parseInt(limit);
 
     let whereClause = 'WHERE a.is_available = 1';
@@ -142,22 +140,21 @@ router.get('/', async (req, res) => {
     }
 
     if (search) {
-      whereClause += ' AND (LOWER(a.title) LIKE :search OR LOWER(a.description) LIKE :search OR LOWER(a.tags) LIKE :search)';
+      whereClause += ' AND (LOWER(a.Title) LIKE :search OR LOWER(a.description) LIKE :search OR LOWER(a.tags) LIKE :search)';
       baseBinds.search = `%${search.toLowerCase()}%`;
     }
 
     let orderClause = 'ORDER BY a.created_at DESC';
     if (sort === 'oldest') orderClause = 'ORDER BY a.created_at ASC';
-    if (sort === 'price_asc') orderClause = 'ORDER BY a.starting_price ASC NULLS LAST';
-    if (sort === 'price_desc') orderClause = 'ORDER BY a.starting_price DESC NULLS LAST';
-    if (sort === 'title') orderClause = 'ORDER BY a.title ASC';
+    if (sort === 'title') orderClause = 'ORDER BY a.Title ASC';
 
     const result = await executeQuery(
       `SELECT * FROM (
          SELECT a.*, ROWNUM rnum FROM (
-           SELECT a.*, u.full_name as artist_name, u.username as artist_username
-           FROM artworks a
-           JOIN users u ON a.artist_user_id = u.user_id
+           SELECT a.*, ar.Fname || ' ' || ar.Lname as artist_name, u.username as artist_username
+           FROM Artwork a
+           JOIN Artist ar ON a.Artist_Id = ar.Artist_Id
+           JOIN users u ON ar.Artist_Id = u.user_id
            ${whereClause}
            ${orderClause}
          ) a WHERE ROWNUM <= :offsetPlusLimit
@@ -166,7 +163,7 @@ router.get('/', async (req, res) => {
     );
 
     const countResult = await executeQuery(
-      `SELECT COUNT(*) as total FROM artworks a ${whereClause}`,
+      `SELECT COUNT(*) as total FROM Artwork a ${whereClause}`,
       baseBinds
     );
 
@@ -186,12 +183,12 @@ router.get('/', async (req, res) => {
 router.get('/:artworkId', async (req, res) => {
   try {
     const result = await executeQuery(
-      `SELECT a.*, u.full_name as artist_name, u.username as artist_username,
-              ap.studio_name, ap.specialization, ap.artist_statement
-       FROM artworks a
-       JOIN users u ON a.artist_user_id = u.user_id
-       LEFT JOIN artist_profiles ap ON u.user_id = ap.user_id
-       WHERE a.artwork_id = :artworkId`,
+      `SELECT a.*, ar.Fname || ' ' || ar.Lname as artist_name, u.username as artist_username,
+              ar.Style as studio_name, ar.Nationality as specialization, '' as artist_statement
+       FROM Artwork a
+       JOIN Artist ar ON a.Artist_Id = ar.Artist_Id
+       JOIN users u ON ar.Artist_Id = u.user_id
+       WHERE a.Artwork_Id = :artworkId`,
       { artworkId: parseInt(req.params.artworkId) }
     );
 
@@ -209,11 +206,11 @@ router.get('/:artworkId', async (req, res) => {
 // Update artwork
 router.put('/:artworkId', authenticateToken, authorizeRole('artist'), async (req, res) => {
   try {
-    const { title, description, medium, dimensions, yearCreated, startingPrice, category, tags } = req.body;
+    const { title, description, medium, dimensions, yearCreated, category, tags } = req.body;
 
     // Verify ownership
     const ownership = await executeQuery(
-      'SELECT artwork_id FROM artworks WHERE artwork_id = :id AND artist_user_id = :userId',
+      'SELECT Artwork_Id FROM Artwork WHERE Artwork_Id = :id AND Artist_Id = :userId',
       { id: parseInt(req.params.artworkId), userId: req.user.userId }
     );
 
@@ -222,18 +219,17 @@ router.put('/:artworkId', authenticateToken, authorizeRole('artist'), async (req
     }
 
     await executeQuery(
-      `UPDATE artworks SET
-        title = :title, description = :description, medium = :medium,
-        dimensions = :dimensions, year_created = :yearCreated,
-        starting_price = :startingPrice, category = :category, tags = :tags
-       WHERE artwork_id = :artworkId`,
+      `UPDATE Artwork SET
+        Title = :title, description = :description, medium = :medium,
+        dimensions = :dimensions, Year_Created = :yearCreated,
+        category = :category, tags = :tags
+       WHERE Artwork_Id = :artworkId`,
       {
         title,
         description: description || null,
         medium: medium || null,
         dimensions: dimensions || null,
         yearCreated: yearCreated ? parseInt(yearCreated) : null,
-        startingPrice: startingPrice ? parseFloat(startingPrice) : null,
         category: category || null,
         tags: tags || null,
         artworkId: parseInt(req.params.artworkId),
@@ -251,7 +247,7 @@ router.put('/:artworkId', authenticateToken, authorizeRole('artist'), async (req
 router.delete('/:artworkId', authenticateToken, authorizeRole('artist'), async (req, res) => {
   try {
     const artwork = await executeQuery(
-      'SELECT * FROM artworks WHERE artwork_id = :id AND artist_user_id = :userId',
+      'SELECT * FROM Artwork WHERE Artwork_Id = :id AND Artist_Id = :userId',
       { id: parseInt(req.params.artworkId), userId: req.user.userId }
     );
 
@@ -259,7 +255,6 @@ router.delete('/:artworkId', authenticateToken, authorizeRole('artist'), async (
       return res.status(403).json({ error: 'Not authorized to delete this artwork' });
     }
 
-    // Delete files
     const artworkData = artwork.rows[0];
     const filePath = path.join(process.cwd(), 'uploads', 'artworks', artworkData.IMAGE_FILENAME);
     const thumbPath = path.join(process.cwd(), artworkData.THUMBNAIL_PATH?.replace(/^\//, '') || '');
@@ -268,7 +263,7 @@ router.delete('/:artworkId', authenticateToken, authorizeRole('artist'), async (
     fs.unlink(thumbPath, () => {});
 
     await executeQuery(
-      'DELETE FROM artworks WHERE artwork_id = :id',
+      'DELETE FROM Artwork WHERE Artwork_Id = :id',
       { id: parseInt(req.params.artworkId) }
     );
 

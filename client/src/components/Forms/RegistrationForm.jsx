@@ -178,7 +178,7 @@ function RegistrationForm() {
 
     try {
       await register({ ...formData, role });
-      toast.success('Welcome to Evergreen Gallery!');
+      toast.success('Welcome to Chromatique Gallery!');
       navigate(`/${role}`);
     } catch (err) {
       toast.error(err.message || 'Registration failed');
@@ -319,7 +319,7 @@ function RegistrationForm() {
                 whileHover={{ scale: isSubmitting ? 1 : 1.02 }}
                 whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
               >
-                <span>{isSubmitting ? 'Creating Account...' : 'Join Evergreen Gallery'}</span>
+                <span>{isSubmitting ? 'Creating Account...' : 'Join Chromatique Gallery'}</span>
               </SubmitButton>
               <BackButton type="button" onClick={() => setStep(2)}>
                 ← Back to Basic Info

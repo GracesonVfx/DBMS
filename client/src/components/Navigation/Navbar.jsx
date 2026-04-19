@@ -141,14 +141,19 @@ function Navbar() {
       transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
     >
       <Logo to="/" $scrolled={scrolled}>
-        Evergreen<span>.</span>
+        Chromatique<span>.</span>
       </Logo>
 
       <NavLinks>
         {user && (
-          <NavLink to={getDashboardPath()} $scrolled={scrolled}>
-            Dashboard
-          </NavLink>
+          <>
+            <NavLink to={getDashboardPath()} $scrolled={scrolled}>
+              Dashboard
+            </NavLink>
+            <NavLink to="/settings" $scrolled={scrolled}>
+              Settings
+            </NavLink>
+          </>
         )}
 
         {user ? (
@@ -169,14 +174,19 @@ function Navbar() {
             </AuthButton>
           </>
         ) : (
-          <AuthButton
-            $scrolled={scrolled}
-            onClick={() => navigate('/register')}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            Join Gallery
-          </AuthButton>
+          <>
+            <NavLink to="/login" $scrolled={scrolled} style={{ marginRight: '1rem' }}>
+              Sign In
+            </NavLink>
+            <AuthButton
+              $scrolled={scrolled}
+              onClick={() => navigate('/register')}
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Join Gallery
+            </AuthButton>
+          </>
         )}
       </NavLinks>
     </Nav>

@@ -129,18 +129,68 @@ const Divider = styled.div`
   background: ${({ theme }) => theme.colors.gold};
 `;
 
+const BidSection = styled.div`
+  margin-top: 2rem;
+  padding-top: 2rem;
+  border-top: 1px solid ${({ theme }) => theme.colors.sand};
+`;
+
+const BidForm = styled.form`
+  display: flex;
+  gap: 1rem;
+  margin-top: 1rem;
+`;
+
+const BidInput = styled.input`
+  flex: 1;
+  padding: 0.8rem;
+  border: 1px solid ${({ theme }) => theme.colors.sand};
+  border-radius: 8px;
+  font-family: ${({ theme }) => theme.fonts.ui};
+  background: ${({ theme }) => theme.colors.paper};
+  color: ${({ theme }) => theme.colors.text};
+`;
+
+const BidButton = styled(motion.button)`
+  padding: 0.8rem 2rem;
+  background: ${({ theme }) => theme.colors.moss};
+  color: ${({ theme }) => theme.colors.white};
+  border: none;
+  border-radius: 8px;
+  font-family: ${({ theme }) => theme.fonts.ui};
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`;
+
 function ArtworkDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const [artwork, setArtwork] = useState(null);
+  const [auction, setAuction] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [bidAmount, setBidAmount] = useState('');
+  const [placingBid, setPlacingBid] = useState(false);
 
   useEffect(() => {
-    async function fetchArtwork() {
+    async function fetchData() {
       try {
         const data = await api.getArtwork(id);
         setArtwork(data.artwork);
+
+        if (data.artwork.ITEM_ID || data.artwork.item_id) {
+          try {
+            const auctionData = await api.getAuction(data.artwork.ITEM_ID || data.artwork.item_id);
+            setAuction(auctionData.auction);
+          } catch (e) {
+            console.error('Failed to load auction', e);
+          }
+        }
       } catch (err) {
         toast.error('Artwork not found');
         navigate(-1);
@@ -148,8 +198,28 @@ function ArtworkDetail() {
         setLoading(false);
       }
     }
-    fetchArtwork();
+    fetchData();
   }, [id, navigate]);
+
+  const handleBid = async (e) => {
+    e.preventDefault();
+    if (!auction) return;
+
+    setPlacingBid(true);
+    try {
+      await api.placeBid(auction.AUCTION_ID || auction.auction_id, bidAmount);
+      toast.success('Bid placed successfully!');
+      
+      // Refresh auction data
+      const auctionData = await api.getAuction(auction.AUCTION_ID || auction.auction_id);
+      setAuction(auctionData.auction);
+      setBidAmount('');
+    } catch (err) {
+      toast.error(err.message || 'Failed to place bid');
+    } finally {
+      setPlacingBid(false);
+    }
+  };
 
   if (loading || !artwork) return null;
 
@@ -159,9 +229,11 @@ function ArtworkDetail() {
   const medium = artwork.MEDIUM || artwork.medium;
   const dimensions = artwork.DIMENSIONS || artwork.dimensions;
   const year = artwork.YEAR_CREATED || artwork.year_created;
-  const price = artwork.STARTING_PRICE || artwork.starting_price;
   const imagePath = artwork.IMAGE_PATH || artwork.image_path;
   const category = artwork.CATEGORY || artwork.category;
+
+  const currentBid = auction ? (auction.CURRENT_BID || auction.current_bid || auction.STARTING_BID || auction.starting_bid) : null;
+  const minNextBid = auction ? parseFloat(currentBid) + parseFloat(auction.BID_INCREMENT || auction.bid_increment || 0) : 0;
 
   return (
     <DetailPage>
@@ -219,11 +291,34 @@ function ArtworkDetail() {
             )}
           </MetaGrid>
 
-          {price && (
+          {auction && (
             <PriceTag>
-              <div className="label">Starting Price</div>
-              <div className="price">${parseFloat(price).toLocaleString()}</div>
+              <div className="label">Current Bid</div>
+              <div className="price">${parseFloat(currentBid).toLocaleString()}</div>
             </PriceTag>
+          )}
+
+          {auction && user && (user.ROLE === 'bidder' || user.role === 'bidder') && (
+            <BidSection>
+              <MetaItem>
+                <div className="label">Place a Bid</div>
+                <div className="value">Minimum next bid: ${minNextBid.toLocaleString()}</div>
+              </MetaItem>
+              <BidForm onSubmit={handleBid}>
+                <BidInput
+                  type="number"
+                  min={minNextBid}
+                  step="0.01"
+                  value={bidAmount}
+                  onChange={(e) => setBidAmount(e.target.value)}
+                  placeholder={`$${minNextBid}`}
+                  required
+                />
+                <BidButton type="submit" disabled={placingBid}>
+                  {placingBid ? 'Placing...' : 'Place Bid'}
+                </BidButton>
+              </BidForm>
+            </BidSection>
           )}
         </InfoSection>
       </ContentGrid>

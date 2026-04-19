@@ -8,7 +8,9 @@ import Loader from './components/Shared/Loader';
 import { useSmoothScroll } from './hooks/useSmoothScroll';
 
 const Home = lazy(() => import('./pages/Home'));
+const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
+const Settings = lazy(() => import('./pages/Settings'));
 const ArtistDashboard = lazy(() => import('./pages/ArtistDashboard'));
 const BidderDashboard = lazy(() => import('./pages/BidderDashboard'));
 const AuctioneerDashboard = lazy(() => import('./pages/AuctioneerDashboard'));
@@ -29,7 +31,9 @@ function App() {
       <Suspense fallback={<Loader />}>
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/artist/*" element={<ArtistDashboard />} />
           <Route path="/bidder/*" element={<BidderDashboard />} />
           <Route path="/auctioneer/*" element={<AuctioneerDashboard />} />

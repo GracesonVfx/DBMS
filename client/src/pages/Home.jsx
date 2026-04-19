@@ -188,8 +188,8 @@ function Home() {
       </FeaturesSection>
 
       <Footer>
-        <div className="logo">Evergreen<span>.</span></div>
-        <p>© 2024 Evergreen Gallery. Where nature meets art.</p>
+        <div className="logo">Chromatique<span>.</span></div>
+        <p>© 2024 Chromatique Gallery. A fine art experience.</p>
       </Footer>
     </PageWrapper>
   );

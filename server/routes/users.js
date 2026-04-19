@@ -12,17 +12,16 @@ router.post('/register', async (req, res) => {
   try {
     const {
       username, email, password, role, fullName,
-      phone, governmentId, bio,
+      phone, bio,
       // Artist-specific fields
-      studioName, specialization, portfolioUrl, yearsExperience, artistStatement
+      studioName, specialization, portfolioUrl, yearsExperience, artistStatement,
+      style, nationality, mentorArtistId
     } = req.body;
 
-    // Validate required fields
     if (!username || !email || !password || !role || !fullName) {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
-    // Check existing user
     const existing = await executeQuery(
       'SELECT user_id FROM users WHERE username = :username OR email = :email',
       { username, email }
@@ -33,58 +32,74 @@ router.post('/register', async (req, res) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
+    // Split full name for Artist Fname, Lname
+    const nameParts = fullName.trim().split(' ');
+    const fname = nameParts[0];
+    const lname = nameParts.length > 1 ? nameParts.slice(1).join(' ') : null;
+
+    const dbRole = role === 'auctioneer' ? 'consignor' : role;
 
     const result = await executeTransaction(async (connection) => {
-      // Insert user
+      // 1. Insert into unified auth table
       const userResult = await connection.execute(
-        `INSERT INTO users (username, email, password_hash, role, full_name, phone, government_id, bio)
-         VALUES (:username, :email, :passwordHash, :role, :fullName, :phone, :governmentId, :bio)
+        `INSERT INTO users (username, email, password_hash, role)
+         VALUES (:username, :email, :passwordHash, :role)
          RETURNING user_id INTO :userId`,
         {
-          username,
-          email,
-          passwordHash,
-          role,
-          fullName,
-          phone: phone || null,
-          governmentId: governmentId || null,
-          bio: bio || null,
+          username, email, passwordHash, role: dbRole,
           userId: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
         }
       );
 
       const userId = userResult.outBinds.userId[0];
 
-      // If artist, insert artist profile
+      // 2. Insert into role-specific ER tables
       if (role === 'artist') {
         await connection.execute(
-          `INSERT INTO artist_profiles (user_id, studio_name, specialization, portfolio_url, years_experience, artist_statement)
-           VALUES (:userId, :studioName, :specialization, :portfolioUrl, :yearsExperience, :artistStatement)`,
+          `INSERT INTO Artist (Artist_Id, Fname, Lname, Style, Nationality, Mentor_Artist_Id)
+           VALUES (:userId, :fname, :lname, :style, :nationality, :mentorId)`,
           {
-            userId,
-            studioName: studioName || null,
-            specialization: specialization || null,
-            portfolioUrl: portfolioUrl || null,
-            yearsExperience: yearsExperience || null,
-            artistStatement: artistStatement || null,
+            userId, fname, lname,
+            style: style || null,
+            nationality: nationality || null,
+            mentorId: mentorArtistId || null
           }
+        );
+      } else if (role === 'bidder') {
+        await connection.execute(
+          `INSERT INTO Bidder (Bidder_Id, Name) VALUES (:userId, :fullName)`,
+          { userId, fullName }
+        );
+        if (phone) {
+          await connection.execute(
+            `INSERT INTO Phone_No (Bidder_Id, Bidder_PhoNo) VALUES (:userId, :phone)`,
+            { userId, phone }
+          );
+        }
+      } else if (role === 'consignor' || role === 'auctioneer') {
+        // We'll treat auctioneer role from frontend as consignor
+        await connection.execute(
+          `INSERT INTO Consignor (Consignor_Id, Name, Consignor_Email) VALUES (:userId, :fullName, :email)`,
+          { userId, fullName, email }
         );
       }
 
       return userId;
     });
 
-    // Fetch the created user
     const newUser = await executeQuery(
-      'SELECT user_id, username, email, role, full_name FROM users WHERE user_id = :id',
+      'SELECT user_id, username, email, role FROM users WHERE user_id = :id',
       { id: result }
     );
+    const userRow = newUser.rows[0];
+    // Map FULL_NAME for frontend display
+    userRow.FULL_NAME = fullName;
 
-    const token = generateToken(newUser.rows[0]);
+    const token = generateToken(userRow);
 
     res.status(201).json({
       message: 'Registration successful',
-      user: newUser.rows[0],
+      user: userRow,
       token,
     });
   } catch (err) {
@@ -114,28 +129,51 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const token = generateToken(user);
-
-    // Get role-specific data
+    // Get role-specific data to retrieve Full Name and Profile
     let profileData = null;
+    let fullName = user.USERNAME;
+
     if (user.ROLE === 'artist') {
       const profile = await executeQuery(
-        'SELECT * FROM artist_profiles WHERE user_id = :userId',
+        'SELECT * FROM Artist WHERE Artist_Id = :userId',
         { userId: user.USER_ID }
       );
-      profileData = profile.rows[0] || null;
+      if (profile.rows.length > 0) {
+        profileData = profile.rows[0];
+        fullName = `${profileData.FNAME} ${profileData.LNAME || ''}`.trim();
+      }
+    } else if (user.ROLE === 'bidder') {
+      const profile = await executeQuery(
+        'SELECT b.*, p.Bidder_PhoNo FROM Bidder b LEFT JOIN Phone_No p ON b.Bidder_Id = p.Bidder_Id WHERE b.Bidder_Id = :userId',
+        { userId: user.USER_ID }
+      );
+      if (profile.rows.length > 0) {
+        profileData = profile.rows[0];
+        fullName = profileData.NAME;
+      }
+    } else if (user.ROLE === 'consignor' || user.ROLE === 'auctioneer') {
+      const profile = await executeQuery(
+        'SELECT * FROM Consignor WHERE Consignor_Id = :userId',
+        { userId: user.USER_ID }
+      );
+      if (profile.rows.length > 0) {
+        profileData = profile.rows[0];
+        fullName = profileData.NAME;
+      }
     }
 
+    const mappedUser = {
+      USER_ID: user.USER_ID,
+      USERNAME: user.USERNAME,
+      EMAIL: user.EMAIL,
+      ROLE: user.ROLE,
+      FULL_NAME: fullName
+    };
+
+    const token = generateToken(mappedUser);
+
     res.json({
-      user: {
-        USER_ID: user.USER_ID,
-        USERNAME: user.USERNAME,
-        EMAIL: user.EMAIL,
-        ROLE: user.ROLE,
-        FULL_NAME: user.FULL_NAME,
-        PHONE: user.PHONE,
-        BIO: user.BIO,
-      },
+      user: mappedUser,
       profile: profileData,
       token,
     });
@@ -149,27 +187,36 @@ router.post('/login', async (req, res) => {
 router.get('/profile', authenticateToken, async (req, res) => {
   try {
     const result = await executeQuery(
-      `SELECT u.user_id, u.username, u.email, u.role, u.full_name, u.phone,
-              u.government_id, u.bio, u.profile_image_path, u.created_at
-       FROM users u WHERE u.user_id = :userId`,
+      `SELECT user_id, username, email, role FROM users WHERE user_id = :userId`,
       { userId: req.user.userId }
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
+    if (result.rows.length === 0) return res.status(404).json({ error: 'User not found' });
     const user = result.rows[0];
     let profile = null;
+    let fullName = user.USERNAME;
 
     if (user.ROLE === 'artist') {
-      const artistResult = await executeQuery(
-        'SELECT * FROM artist_profiles WHERE user_id = :userId',
-        { userId: req.user.userId }
-      );
-      profile = artistResult.rows[0] || null;
+      const p = await executeQuery('SELECT * FROM Artist WHERE Artist_Id = :userId', { userId: req.user.userId });
+      if (p.rows.length > 0) {
+        profile = p.rows[0];
+        fullName = `${profile.FNAME} ${profile.LNAME || ''}`.trim();
+      }
+    } else if (user.ROLE === 'bidder') {
+      const p = await executeQuery('SELECT b.*, p.Bidder_PhoNo as PHONE FROM Bidder b LEFT JOIN Phone_No p ON b.Bidder_Id = p.Bidder_Id WHERE b.Bidder_Id = :userId', { userId: req.user.userId });
+      if (p.rows.length > 0) {
+        profile = p.rows[0];
+        fullName = profile.NAME;
+      }
+    } else {
+      const p = await executeQuery('SELECT * FROM Consignor WHERE Consignor_Id = :userId', { userId: req.user.userId });
+      if (p.rows.length > 0) {
+        profile = p.rows[0];
+        fullName = profile.NAME;
+      }
     }
 
+    user.FULL_NAME = fullName;
     res.json({ user, profile });
   } catch (err) {
     console.error('Profile fetch error:', err);
@@ -177,41 +224,29 @@ router.get('/profile', authenticateToken, async (req, res) => {
   }
 });
 
-// Update user profile
+// Update user profile (minimal implementation for ER schema)
 router.put('/profile', authenticateToken, async (req, res) => {
   try {
-    const { fullName, phone, bio, studioName, specialization, portfolioUrl, yearsExperience, artistStatement } = req.body;
+    const { fullName, phone, style, nationality } = req.body;
 
     await executeTransaction(async (connection) => {
-      await connection.execute(
-        `UPDATE users SET full_name = :fullName, phone = :phone, bio = :bio
-         WHERE user_id = :userId`,
-        {
-          fullName,
-          phone: phone || null,
-          bio: bio || null,
-          userId: req.user.userId,
-        }
-      );
-
       if (req.user.role === 'artist') {
+        const nameParts = fullName.trim().split(' ');
+        const fname = nameParts[0];
+        const lname = nameParts.length > 1 ? nameParts.slice(1).join(' ') : null;
         await connection.execute(
-          `UPDATE artist_profiles SET
-            studio_name = :studioName,
-            specialization = :specialization,
-            portfolio_url = :portfolioUrl,
-            years_experience = :yearsExperience,
-            artist_statement = :artistStatement
-           WHERE user_id = :userId`,
-          {
-            studioName: studioName || null,
-            specialization: specialization || null,
-            portfolioUrl: portfolioUrl || null,
-            yearsExperience: yearsExperience || null,
-            artistStatement: artistStatement || null,
-            userId: req.user.userId,
-          }
+          `UPDATE Artist SET Fname = :fname, Lname = :lname, Style = :style, Nationality = :nat WHERE Artist_Id = :userId`,
+          { fname, lname, style: style || null, nat: nationality || null, userId: req.user.userId }
         );
+      } else if (req.user.role === 'bidder') {
+        await connection.execute(`UPDATE Bidder SET Name = :fullName WHERE Bidder_Id = :userId`, { fullName, userId: req.user.userId });
+        if (phone) {
+          // Delete old, insert new
+          await connection.execute(`DELETE FROM Phone_No WHERE Bidder_Id = :userId`, { userId: req.user.userId });
+          await connection.execute(`INSERT INTO Phone_No (Bidder_Id, Bidder_PhoNo) VALUES (:userId, :phone)`, { userId: req.user.userId, phone });
+        }
+      } else {
+        await connection.execute(`UPDATE Consignor SET Name = :fullName WHERE Consignor_Id = :userId`, { fullName, userId: req.user.userId });
       }
     });
 
@@ -225,10 +260,7 @@ router.put('/profile', authenticateToken, async (req, res) => {
 // Delete user
 router.delete('/profile', authenticateToken, async (req, res) => {
   try {
-    await executeQuery(
-      'UPDATE users SET is_active = 0 WHERE user_id = :userId',
-      { userId: req.user.userId }
-    );
+    await executeQuery('UPDATE users SET is_active = 0 WHERE user_id = :userId', { userId: req.user.userId });
     res.json({ message: 'Account deactivated successfully' });
   } catch (err) {
     console.error('Delete error:', err);
