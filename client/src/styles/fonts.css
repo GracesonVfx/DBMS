@@ -1,0 +1,20 @@
+/* client/src/styles/fonts.css */
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Lora:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&display=swap');
+
+/*
+  Font Pairing Strategy:
+  
+  Playfair Display — Hero headlines, artwork titles, dramatic statements
+    - Elegant serif with high contrast, evokes classical art galleries
+    - Use weights 600-800 for headlines
+  
+  Lora — Body text, descriptions, form labels  
+    - Warm, readable serif that pairs naturally with Playfair
+    - Contemporary feel with calligraphic roots
+    - Use weights 400-500 for body, italic for emphasis
+  
+  Inter — UI elements, buttons, navigation, metadata
+    - Clean sans-serif for functional elements
+    - Excellent readability at small sizes
+    - Use weights 300-600
+*/

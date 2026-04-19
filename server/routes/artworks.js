@@ -93,14 +93,19 @@ router.get('/artist/:userId', async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
+    const parsedLimit = parseInt(limit);
+
     const result = await executeQuery(
-      `SELECT a.*, u.full_name as artist_name, u.username as artist_username
-       FROM artworks a
-       JOIN users u ON a.artist_user_id = u.user_id
-       WHERE a.artist_user_id = :userId AND a.is_available = 1
-       ORDER BY a.created_at DESC
-       OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
-      { userId: parseInt(userId), offset, limit: parseInt(limit) }
+      `SELECT * FROM (
+         SELECT a.*, ROWNUM rnum FROM (
+           SELECT a.*, u.full_name as artist_name, u.username as artist_username
+           FROM artworks a
+           JOIN users u ON a.artist_user_id = u.user_id
+           WHERE a.artist_user_id = :userId AND a.is_available = 1
+           ORDER BY a.created_at DESC
+         ) a WHERE ROWNUM <= :offsetPlusLimit
+       ) WHERE rnum > :offset`,
+      { userId: parseInt(userId), offsetPlusLimit: offset + parsedLimit, offset }
     );
 
     const countResult = await executeQuery(
@@ -126,17 +131,19 @@ router.get('/', async (req, res) => {
     const { page = 1, limit = 30, category, search, sort = 'newest' } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
+    const parsedLimit = parseInt(limit);
+
     let whereClause = 'WHERE a.is_available = 1';
-    const binds = { offset, limit: parseInt(limit) };
+    const baseBinds = {};
 
     if (category) {
       whereClause += ' AND a.category = :category';
-      binds.category = category;
+      baseBinds.category = category;
     }
 
     if (search) {
       whereClause += ' AND (LOWER(a.title) LIKE :search OR LOWER(a.description) LIKE :search OR LOWER(a.tags) LIKE :search)';
-      binds.search = `%${search.toLowerCase()}%`;
+      baseBinds.search = `%${search.toLowerCase()}%`;
     }
 
     let orderClause = 'ORDER BY a.created_at DESC';
@@ -146,18 +153,21 @@ router.get('/', async (req, res) => {
     if (sort === 'title') orderClause = 'ORDER BY a.title ASC';
 
     const result = await executeQuery(
-      `SELECT a.*, u.full_name as artist_name, u.username as artist_username
-       FROM artworks a
-       JOIN users u ON a.artist_user_id = u.user_id
-       ${whereClause}
-       ${orderClause}
-       OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
-      binds
+      `SELECT * FROM (
+         SELECT a.*, ROWNUM rnum FROM (
+           SELECT a.*, u.full_name as artist_name, u.username as artist_username
+           FROM artworks a
+           JOIN users u ON a.artist_user_id = u.user_id
+           ${whereClause}
+           ${orderClause}
+         ) a WHERE ROWNUM <= :offsetPlusLimit
+       ) WHERE rnum > :offset`,
+      { ...baseBinds, offsetPlusLimit: offset + parsedLimit, offset }
     );
 
     const countResult = await executeQuery(
-      `SELECT COUNT(*) as total FROM artworks a ${whereClause.replace(':offset', '0').replace(':limit', '999999')}`,
-      { ...binds, offset: 0, limit: 999999 }
+      `SELECT COUNT(*) as total FROM artworks a ${whereClause}`,
+      baseBinds
     );
 
     res.json({

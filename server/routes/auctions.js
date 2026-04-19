@@ -63,19 +63,24 @@ router.get('/', async (req, res) => {
     const { status = 'active', page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
+    const parsedLimit = parseInt(limit);
+
     const result = await executeQuery(
-      `SELECT auc.*, aw.title as artwork_title, aw.image_path, aw.thumbnail_path,
-              aw.medium, aw.dimensions, u.full_name as artist_name,
-              au.full_name as auctioneer_name,
-              (SELECT COUNT(*) FROM bids b WHERE b.auction_id = auc.auction_id) as bid_count
-       FROM auctions auc
-       JOIN artworks aw ON auc.artwork_id = aw.artwork_id
-       JOIN users u ON aw.artist_user_id = u.user_id
-       JOIN users au ON auc.auctioneer_user_id = au.user_id
-       WHERE auc.status = :status
-       ORDER BY auc.end_time ASC
-       OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
-      { status, offset, limit: parseInt(limit) }
+      `SELECT * FROM (
+         SELECT a.*, ROWNUM rnum FROM (
+           SELECT auc.*, aw.title as artwork_title, aw.image_path, aw.thumbnail_path,
+                  aw.medium, aw.dimensions, u.full_name as artist_name,
+                  au.full_name as auctioneer_name,
+                  (SELECT COUNT(*) FROM bids b WHERE b.auction_id = auc.auction_id) as bid_count
+           FROM auctions auc
+           JOIN artworks aw ON auc.artwork_id = aw.artwork_id
+           JOIN users u ON aw.artist_user_id = u.user_id
+           JOIN users au ON auc.auctioneer_user_id = au.user_id
+           WHERE auc.status = :status
+           ORDER BY auc.end_time ASC
+         ) a WHERE ROWNUM <= :offsetPlusLimit
+       ) WHERE rnum > :offset`,
+      { status, offsetPlusLimit: offset + parsedLimit, offset }
     );
 
     res.json({ auctions: result.rows });

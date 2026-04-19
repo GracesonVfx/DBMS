@@ -1,0 +1,24 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Environment
+.env
+
+# Build outputs
+dist/
+build/
+
+# Uploads (your server folder)
+server/uploads/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Vite
+.vite
